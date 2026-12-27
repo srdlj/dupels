@@ -112,6 +112,18 @@ impl DupeLs {
         checksums
     }
 
+    /// Move the paths out of a completed scan in checksum order, without
+    /// inserting separators or copying the strings for display.
+    pub fn into_output_groups(self) -> Vec<Vec<String>> {
+        let checksums = self.get_sorted_checksums();
+        let mut entries = self.entries.lock().unwrap();
+        checksums
+            .into_iter()
+            .filter_map(|checksum| entries.remove(&checksum))
+            .filter(|paths| !self.omit || paths.len() > 1)
+            .collect()
+    }
+
     pub fn get_output_vec(&self) -> Vec<String> {
         let checksums = self.get_sorted_checksums();
         let map = self.entries.lock().unwrap();
@@ -534,6 +546,26 @@ mod test {
         }
 
         assert_eq!(sorted_checksums.len(), map.len());
+    }
+
+    #[test]
+    fn grouped_output_preserves_paths_and_checksum_order() {
+        let gui = crate::Gui {
+            directory: ".".into(),
+            all: true,
+            depth: 0,
+            omit: false,
+        };
+        let scan = DupeLs::new((&gui).into());
+        {
+            let mut entries = scan.entries.lock().unwrap();
+            entries.insert(Box::new([2]), vec!["single".into()]);
+            entries.insert(Box::new([1]), vec!["===".into(), "  ".into()]);
+        }
+        assert_eq!(
+            scan.into_output_groups(),
+            vec![vec!["===", "  "], vec!["single"]]
+        );
     }
 
     #[test]

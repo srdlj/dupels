@@ -2,10 +2,10 @@
 
 use eframe::egui;
 
-use dupels_lib::{Gui, run_gui};
+use dupels_lib::{DupeLs, DupeLsConfig, Gui};
 
 struct DupeLsApp {
-    output: Vec<String>,
+    output: Vec<Vec<String>>,
     directory: String,
     all: bool,
     depth: u32,
@@ -30,43 +30,34 @@ impl DupeLsApp {
             "Running dupels with directory: {}, all: {}, depth: {}, omit: {}",
             self.directory, self.all, self.depth, self.omit
         );
-        self.output = run_gui(&Gui {
+        let options = Gui {
             directory: self.directory.clone(),
             all: self.all,
             depth: self.depth as usize,
             omit: self.omit,
-        });
+        };
+        let config = DupeLsConfig::from(&options);
+        let separator = config.seperator.clone();
+        let mut scan = DupeLs::new(config);
+        scan.parse();
+        self.output = scan.into_output_groups();
+
         if self.output.is_empty() {
             println!("No duplicates found.");
         } else {
-            for line in &self.output {
-                println!("{}", line);
+            for (index, group) in self.output.iter().enumerate() {
+                if index > 0 {
+                    println!("{separator}");
+                }
+                for path in group {
+                    println!("{path}");
+                }
             }
         }
     }
 
-    fn display_duplicate_groups(&mut self, ui: &mut egui::Ui) {
-        let separator = "==="; // TODO: This is sus. Ideally the vector shouldn't have the separator.
-        let mut groups = Vec::new();
-        let mut current_group = Vec::new();
-        
-        for line in &self.output {
-            if line == separator {
-                if !current_group.is_empty() {
-                    groups.push(current_group.clone());
-                    current_group.clear();
-                }
-            } else if !line.trim().is_empty() {
-                current_group.push(line.clone());
-            }
-        }
-        
-        if !current_group.is_empty() {  // Edge case for last group.
-            groups.push(current_group);
-        }
-        
-        // Display files as groups in a collapsible header.
-        for (group_idx, group) in groups.iter().enumerate() {
+    fn display_duplicate_groups(&self, ui: &mut egui::Ui) {
+        for (group_idx, group) in self.output.iter().enumerate() {
             let header_text = if group.len() > 1 {
                 format!("Group {} ({} files)", group_idx + 1, group.len())
             } else {
@@ -216,4 +207,34 @@ fn main() -> eframe::Result {
             Ok(Box::<DupeLsApp>::default())
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_groups_duplicates_and_respects_omit() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in [("one", "same"), ("two", "same"), ("three", "other")] {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        let mut app = DupeLsApp {
+            directory: dir.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        app.run();
+        assert_eq!(app.output.len(), 2);
+
+        let ctx = egui::Context::default();
+        let frame = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.display_duplicate_groups(ui));
+        });
+        assert!(!frame.shapes.is_empty());
+
+        app.omit = true;
+        app.run();
+        assert_eq!(app.output.len(), 1);
+        assert_eq!(app.output[0].len(), 2);
+    }
 }
